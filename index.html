@@ -284,11 +284,12 @@ $('load').addEventListener('click', async ()=>{
   const lines = $('paste').value.split(/\r?\n/).filter(s=>s.trim());
   const out=[]; let skipped=0;
   for(const ln of lines){
-    const cells = ln.split(/\t|,/).map(s=>s.trim());
+    const cells = ln.split(/\t|,|\s+|　/).map(s=>s.trim().replace(/^["']+|["']+$/g,'')).filter(Boolean);
     const code = cells.map(c=>c.toUpperCase()).find(c=>CODE_RE.test(c));
-    const label = cells.find(c=>c.includes('階'));
-    if(!code || !label){ skipped++; continue; }
-    out.push({n:parseInt(code.slice(8,12),10), label, hash: await sha256(code)});
+    const n0 = code ? parseInt(code.slice(8,12),10) : 0;
+    const label = cells.find(c=>c.includes('階')) || (code ? '連番 '+n0 : '');
+    if(!code){ skipped++; continue; }
+    out.push({n:n0, label, hash: await sha256(code)});
   }
   if(!out.length){ $('setMsg').textContent='読み込める行がありません。コードと席の列を含む行を貼り付けてください。'; return; }
   roster = out; used = {}; lastIn=null; lastCode=''; store.set('smb_roster', roster); save(); render();
