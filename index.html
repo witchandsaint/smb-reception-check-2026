@@ -75,7 +75,7 @@ details[open] summary{margin-bottom:10px}
 
   <section id="result" class="card" aria-live="polite">
     <div class="state">名簿が未設定です</div>
-    <div class="sub">下の「名簿の設定」で名簿を貼り付けてください</div>
+    <div class="sub">下の「名簿・端末の設定」で名簿を貼り付けてください</div>
   </section>
 
   <div id="cam"><video id="video" playsinline muted></video><div id="frame"></div></div>
@@ -98,8 +98,10 @@ details[open] summary{margin-bottom:10px}
   </section>
 
   <section class="card">
-    <h2>席の状況</h2>
-    <div class="wrap"><table><thead><tr><th>連番</th><th>席</th><th>状態</th></tr></thead><tbody id="seats"></tbody></table></div>
+    <h2>席の状況・個別の取消</h2>
+    <input id="seatFilter" type="text" inputmode="search" autocomplete="off" placeholder="連番または席で検索（例：12、1階7列）">
+    <p class="note" id="seatNote"></p>
+    <div class="wrap"><table><thead><tr><th>連番</th><th>席</th><th>状態</th><th></th></tr></thead><tbody id="seats"></tbody></table></div>
   </section>
 
   <section class="card">
@@ -109,15 +111,25 @@ details[open] summary{margin-bottom:10px}
 
   <section class="card">
     <details id="settings" open>
-      <summary>名簿の設定</summary>
-      <label class="fld" for="paste">スプレッドシートの行を貼り付け（連番一覧の A〜I 列を、行ごとにコピー）</label>
-      <textarea id="paste" placeholder="1&#9;1&#9;7&#9;6&#9;1階7列6番&#9;&#9;SMB2026-0001-XXXXXXXX"></textarea>
+      <summary>名簿・端末の設定</summary>
+      <label class="fld" for="devName">この端末の名前（担当A、担当B など）</label>
+      <input id="devName" type="text" autocomplete="off" placeholder="例：担当A">
+      <label class="fld" for="paste" style="margin-top:12px">名簿テキストを貼り付け（1行に「連番,席,コード」）</label>
+      <textarea id="paste" placeholder="1,1階7列6番,SMB2026-0001-XXXXXXXX"></textarea>
       <div class="row" style="margin-top:10px">
         <button id="load" type="button">名簿を読み込む</button>
-        <button id="clear" type="button" class="danger">入場の記録を消す</button>
+        <button id="fileBtn" type="button" class="ghost">ファイルから読み込む</button>
+        <input id="file" type="file" accept=".txt,.csv,text/plain" hidden>
       </div>
       <div id="setMsg" class="msg" role="status"></div>
-      <p class="note">名簿にはコードそのものを保存せず、照合用の値だけをこの端末に保存します。入場の記録もこの端末の中だけにあり、他の端末とは共有されません。</p>
+      <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+      <div class="row">
+        <button id="export" type="button">入場データをExcelで保存</button>
+        <button id="clear" type="button" class="danger">入場の記録を消す</button>
+      </div>
+      <div id="exMsg" class="msg" role="status"></div>
+      <p class="note">名簿にはコードそのものを保存せず、照合用の値だけをこの端末に保存します。入場の記録はこの端末の中だけにあり、通信は使いません。</p>
+      <p class="note" id="swMsg"></p>
     </details>
   </section>
 </main>
@@ -170,14 +182,33 @@ function render(){
   $('cAll').textContent = roster.length;
   $('cIn').textContent = roster.filter(x=>used[x.hash]).length;
   const tb = $('seats'); tb.innerHTML='';
-  roster.slice(0,200).forEach(x=>{
-    const tr=document.createElement('tr'); tr.innerHTML='<td></td><td></td><td></td>';
+  const q = ($('seatFilter').value||'').trim().normalize('NFKC');
+  let list, note;
+  if(q){
+    list = roster.filter(x=>String(x.n)===q || x.label.includes(q));
+    note = list.length+'件が見つかりました'+(list.length>100?'（先頭100件を表示）':'');
+  } else {
+    list = roster.filter(x=>used[x.hash]).sort((a,b)=>(meta[b.hash]&&meta[b.hash].at||'').localeCompare(meta[a.hash]&&meta[a.hash].at||''));
+    note = list.length ? '入場済みの席を新しい順に表示しています。取り消したい席の「取消」を押してください。' : '入場済みの席はまだありません。席を探すときは上の欄で検索してください。';
+  }
+  $('seatNote').textContent = note;
+  list.slice(0,100).forEach(x=>{
+    const tr=document.createElement('tr'); tr.innerHTML='<td></td><td></td><td></td><td></td>';
     const t = used[x.hash];
     tr.children[0].textContent = x.n; tr.children[1].textContent = x.label;
     const p=document.createElement('span'); p.className='pill '+(t?'used':'none'); p.textContent = t? ('入場 '+t) : '未入場';
-    tr.children[2].appendChild(p); tb.appendChild(tr);
+    tr.children[2].appendChild(p);
+    if(t){
+      const btn=document.createElement('button'); btn.type='button'; btn.className='ghost'; btn.textContent='取消';
+      let armed=false;
+      btn.addEventListener('click', ()=>{
+        if(!armed){ armed=true; btn.textContent='本当に取消'; btn.classList.add('danger'); setTimeout(()=>{ armed=false; btn.textContent='取消'; btn.classList.remove('danger'); },4000); return; }
+        undoHash(x.hash);
+      });
+      tr.children[3].appendChild(btn);
+    }
+    tb.appendChild(tr);
   });
-  if(roster.length>200){ const tr=document.createElement('tr'); tr.innerHTML='<td colspan="3" class="note"></td>'; tr.firstChild.textContent='先頭200件を表示しています。'; tb.appendChild(tr); }
   const lb = $('log'); lb.innerHTML='';
   log.slice(0,30).forEach(e=>{
     const tr=document.createElement('tr'); tr.innerHTML='<td></td><td></td><td></td>';
@@ -188,28 +219,31 @@ function render(){
   $('undo').disabled = !lastIn;
   $('settings').open = roster.length===0 ? true : $('settings').open;
 }
-function save(){ store.set('smb_used', used); store.set('smb_log', log); }
+function isoLocal(){ const d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19).replace('T',' '); }
+const devName = () => (($('devName').value||store.get('smb_dev')||'').trim() || '端末');
+function addLog(k,r,sv){ log.unshift({t:nowStr(),iso:isoLocal(),dev:devName(),k:k,r:r,s:sv}); }
+function save(){ store.set('smb_used', used); store.set('smb_log', log); store.set('smb_meta', meta); }
 
 async function check(raw){
-  if(!roster.length){ show('bad','名簿が未設定です','','「名簿の設定」で名簿を読み込んでください'); feedback('bad'); return; }
+  if(!roster.length){ show('bad','名簿が未設定です','','「名簿・端末の設定」で名簿を読み込んでください'); feedback('bad'); return; }
   const code = norm(raw);
   if(!CODE_RE.test(code)){
     show('bad','無効なQR','','このチケットのQRではありません'); feedback('bad');
-    log.unshift({t:nowStr(),k:'bad',r:'無効',s:''}); save(); render(); return;
+    addLog('bad','無効',''); save(); render(); return;
   }
   const h = await sha256(code);
   const hit = roster.find(x=>x.hash===h);
   if(!hit){
     show('bad','無効なQR','','名簿にないコードです。窓口で確認してください'); feedback('bad');
-    log.unshift({t:nowStr(),k:'bad',r:'無効',s:''}); save(); render(); return;
+    addLog('bad','無効',''); save(); render(); return;
   }
   if(used[h]){
     show('used','入場済み', hit.label, used[h]+' に入場済みです'); feedback('used');
-    log.unshift({t:nowStr(),k:'used',r:'入場済み',s:hit.label}); save(); render(); return;
+    addLog('used','入場済み',hit.label); save(); render(); return;
   }
-  used[h] = nowStr(); lastIn = h;
+  used[h] = nowStr(); meta[h] = {at:isoLocal(), dev:devName()}; lastIn = h;
   show('ok','入場OK', hit.label, '連番 '+hit.n); feedback('ok');
-  log.unshift({t:nowStr(),k:'ok',r:'入場OK',s:hit.label}); save(); render();
+  addLog('ok','入場OK',hit.label); save(); render();
 }
 
 /* ---- live camera scan ---- */
@@ -273,13 +307,16 @@ document.addEventListener('visibilitychange', ()=>{ if(document.hidden && scanni
 /* ---- manual entry, undo, roster ---- */
 $('manualGo').addEventListener('click', ()=>{ const v=$('manual').value; if(v.trim()){ check(v); $('manual').value=''; } });
 $('manual').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); $('manualGo').click(); } });
-$('undo').addEventListener('click', ()=>{
-  if(!lastIn) return;
-  const hit = roster.find(x=>x.hash===lastIn);
-  delete used[lastIn]; lastCode='';
-  log.unshift({t:nowStr(),k:'none',r:'取消',s:hit?hit.label:''});
-  lastIn=null; save(); render(); show('', '取り消しました', hit?hit.label:'', '');
-});
+function undoHash(h){
+  const hit = roster.find(x=>x.hash===h);
+  if(!hit || !used[h]) return;
+  delete used[h]; delete meta[h]; lastCode='';
+  if(lastIn===h) lastIn=null;
+  addLog('none','取消',hit.label);
+  save(); render(); show('', '取り消しました', hit.label, '連番 '+hit.n+' を未入場に戻しました');
+}
+$('undo').addEventListener('click', ()=>{ if(lastIn) undoHash(lastIn); });
+$('seatFilter').addEventListener('input', render);
 $('load').addEventListener('click', async ()=>{
   const lines = $('paste').value.split(/\r?\n/).filter(s=>s.trim());
   const out=[]; let skipped=0;
@@ -292,17 +329,110 @@ $('load').addEventListener('click', async ()=>{
     out.push({n:n0, label, hash: await sha256(code)});
   }
   if(!out.length){ $('setMsg').textContent='読み込める行がありません。コードと席の列を含む行を貼り付けてください。'; return; }
-  roster = out; used = {}; lastIn=null; lastCode=''; store.set('smb_roster', roster); save(); render();
+  roster = out; used = {}; meta = {}; lastIn=null; lastCode=''; store.set('smb_roster', roster); save(); render();
   $('setMsg').textContent = out.length+'件を読み込みました'+(skipped? '（'+skipped+'行は読み込めずに飛ばしました）':'')+'。入場の記録は消えています。';
   $('paste').value='';
   show('', '読み取り待ち','','「カメラを開始」を押してください');
 });
+
+/* ---- Excel (.xlsx) export, no external library ---- */
+const CRC_T = (()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c = c&1 ? 0xEDB88320^(c>>>1) : c>>>1; t[n]=c>>>0; } return t; })();
+function crc32(u8){ let c=0xFFFFFFFF; for(let i=0;i<u8.length;i++) c = CRC_T[(c^u8[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function zipStore(files){
+  const enc = new TextEncoder(); const parts=[]; const cen=[]; let off=0;
+  const u16=n=>[n&255,(n>>>8)&255], u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];
+  for(const f of files){
+    const name=enc.encode(f.name), data=typeof f.data==='string'?enc.encode(f.data):f.data, crc=crc32(data);
+    const head=new Uint8Array([0x50,0x4b,3,4, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0)]);
+    parts.push(head,name,data);
+    cen.push(new Uint8Array([0x50,0x4b,1,2, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), name);
+    off += head.length+name.length+data.length;
+  }
+  let cl=0; cen.forEach(c=>cl+=c.length);
+  const end=new Uint8Array([0x50,0x4b,5,6, ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(cl), ...u32(off), ...u16(0)]);
+  const all=[...parts,...cen,end]; let tot=0; all.forEach(a=>tot+=a.length);
+  const out=new Uint8Array(tot); let o=0; all.forEach(a=>{ out.set(a,o); o+=a.length; }); return out;
+}
+const xesc = v => String(v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+function colName(i){ let s=''; i++; while(i>0){ const m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); } return s; }
+function sheetXml(rows, widths){
+  let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>';
+  widths.forEach((w,i)=>{ x+='<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>'; });
+  x+='</cols><sheetData>';
+  rows.forEach((r,ri)=>{
+    x+='<row r="'+(ri+1)+'">';
+    r.forEach((v,ci)=>{
+      if(v===''||v==null) return;
+      const ref=colName(ci)+(ri+1), st = ri===0 ? ' s="1"' : '';
+      if(typeof v==='number') x+='<c r="'+ref+'"'+st+'><v>'+v+'</v></c>';
+      else x+='<c r="'+ref+'"'+st+' t="inlineStr"><is><t xml:space="preserve">'+xesc(v)+'</t></is></c>';
+    });
+    x+='</row>';
+  });
+  return x+'</sheetData></worksheet>';
+}
+function makeXlsx(sheets){
+  const n=sheets.length; let ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+  let wb='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>';
+  let rel='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  const files=[];
+  sheets.forEach((sh,i)=>{
+    ct+='<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+    wb+='<sheet name="'+xesc(sh.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>';
+    rel+='<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>';
+    files.push({name:'xl/worksheets/sheet'+(i+1)+'.xml', data:sheetXml(sh.rows, sh.widths)});
+  });
+  ct+='</Types>'; wb+='</sheets></workbook>';
+  rel+='<Relationship Id="rId'+(n+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+  const styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const root='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  return zipStore([{name:'[Content_Types].xml',data:ct},{name:'_rels/.rels',data:root},{name:'xl/workbook.xml',data:wb},{name:'xl/_rels/workbook.xml.rels',data:rel},{name:'xl/styles.xml',data:styles},...files]);
+}
+function buildExportRows(){
+  const seats=[['連番','席','状態','入場時刻','入場端末']];
+  roster.slice().sort((a,b)=>a.n-b.n).forEach(x=>{
+    const m=meta[x.hash];
+    seats.push([x.n, x.label, used[x.hash]?'入場済み':'未入場', m?m.at:(used[x.hash]||''), m?m.dev:'']);
+  });
+  const ops=[['時刻','結果','席','端末']];
+  log.slice().reverse().forEach(e=>ops.push([e.iso||e.t, e.r, e.s||'', e.dev||'']));
+  return {seats, ops};
+}
+$('export').addEventListener('click', ()=>{
+  if(!roster.length){ $('exMsg').textContent='名簿が未設定のため、保存できるデータがありません。'; return; }
+  try{
+    const {seats,ops}=buildExportRows();
+    const bytes=makeXlsx([
+      {name:'入場記録', rows:seats, widths:[8,16,12,20,14]},
+      {name:'操作ログ', rows:ops, widths:[20,12,16,14]}
+    ]);
+    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const d=new Date(), pad=n=>String(n).padStart(2,'0');
+    const name='入場データ_'+devName()+'_'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes())+'.xlsx';
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
+    setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    const entered=seats.filter(r=>r[2]==='入場済み').length;
+    $('exMsg').textContent='保存しました（'+name+'、入場'+entered+'件）。保存先は端末のダウンロードです。';
+  }catch(e){ $('exMsg').textContent='保存できませんでした。もう一度お試しください。'; }
+});
+$('devName').addEventListener('input', ()=>store.set('smb_dev', $('devName').value.trim()));
+if(store.get('smb_dev')) $('devName').value = store.get('smb_dev');
+$('fileBtn').addEventListener('click', ()=>$('file').click());
+$('file').addEventListener('change', async ()=>{
+  const f=$('file').files[0]; if(!f) return;
+  $('paste').value = await f.text(); $('file').value=''; $('setMsg').textContent='ファイルを読み込みました。「名簿を読み込む」を押してください。';
+});
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+  navigator.serviceWorker.ready.then(()=>{ $('swMsg').textContent='このページは通信がなくても開けます（準備済み）。'; }).catch(()=>{});
+}
+
 let clearArmed=false;
 $('clear').addEventListener('click', ()=>{
   const b=$('clear');
   if(!clearArmed){ clearArmed=true; b.textContent='もう一度押すと消えます'; setTimeout(()=>{clearArmed=false; b.textContent='入場の記録を消す';},4000); return; }
   clearArmed=false; b.textContent='入場の記録を消す';
-  used={}; log=[]; lastIn=null; lastCode=''; save(); render(); show('', '読み取り待ち','','入場の記録を消しました');
+  used={}; meta={}; log=[]; lastIn=null; lastCode=''; save(); render(); show('', '読み取り待ち','','入場の記録を消しました');
 });
 render();
 if(roster.length) show('', '読み取り待ち','','「カメラを開始」を押してください');
