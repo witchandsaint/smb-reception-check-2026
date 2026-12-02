@@ -144,6 +144,7 @@ const store = {
 let roster = store.get('smb_roster') || [];
 let used = store.get('smb_used') || {};
 let log = store.get('smb_log') || [];
+let meta = store.get('smb_meta') || {};
 let lastIn = null;
 const $ = id => document.getElementById(id);
 const CODE_RE = /^SMB2026-\d{4}-[A-Z0-9]{8}$/;
