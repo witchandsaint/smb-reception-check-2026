@@ -92,6 +92,14 @@ details[open] summary{margin-bottom:10px}
         <button id="manualGo" type="button">照合</button>
       </div>
     </div>
+    <div style="margin-top:14px">
+      <label class="fld" for="tkIn">チケット番号で照合（QRを出せない方・teketの画面を見せられた方）</label>
+      <div class="inline">
+        <input id="tkIn" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="番号全体、または下4桁（例：1234）">
+        <button id="tkGo" type="button">探す</button>
+      </div>
+      <div id="tkList" style="margin-top:8px"></div>
+    </div>
     <div class="row" style="margin-top:12px">
       <button id="undo" class="ghost" type="button" disabled>直前の入場を取り消す</button>
     </div>
@@ -229,7 +237,7 @@ async function check(raw){
   if(!roster.length){ show('bad','名簿が未設定です','','「名簿・端末の設定」で名簿を読み込んでください'); feedback('bad'); return; }
   const code = norm(raw);
   if(!CODE_RE.test(code)){
-    show('bad','無効なQR','','このチケットのQRではありません'); feedback('bad');
+    show('bad','このQRでは入場できません','','teketのQRの場合は、下の「チケット番号で照合」を使ってください'); feedback('bad');
     addLog('bad','無効',''); save(); render(); return;
   }
   const h = await sha256(code);
@@ -238,14 +246,50 @@ async function check(raw){
     show('bad','無効なQR','','名簿にないコードです。窓口で確認してください'); feedback('bad');
     addLog('bad','無効',''); save(); render(); return;
   }
+  admit(hit, h, '入場OK');
+}
+
+function admit(hit, h, okLabel){
   if(used[h]){
     show('used','入場済み', hit.label, used[h]+' に入場済みです'); feedback('used');
     addLog('used','入場済み',hit.label); save(); render(); return;
   }
   used[h] = nowStr(); meta[h] = {at:isoLocal(), dev:devName()}; lastIn = h;
   show('ok','入場OK', hit.label, '連番 '+hit.n); feedback('ok');
-  addLog('ok','入場OK',hit.label); save(); render();
+  addLog('ok',okLabel,hit.label); save(); render();
 }
+
+/* ---- チケット番号で照合 ---- */
+function normTk(s){
+  s=(s||'').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(s.length===7) s='26'+s;
+  if(s.length!==9) return s;
+  const toD={O:'0',Q:'0',D:'0',I:'1',L:'1',Z:'2',S:'5',B:'8',G:'6'}, toL={'0':'O','1':'I','5':'S','8':'B','2':'Z','6':'G'};
+  let o='';
+  for(let i=0;i<9;i++){ let ch=s[i]; const isL=(i>=2&&i<=4);
+    if(isL){ if(/[0-9]/.test(ch)&&toL[ch]) ch=toL[ch]; } else { if(/[A-Z]/.test(ch)&&toD[ch]) ch=toD[ch]; }
+    o+=ch; }
+  return o;
+}
+async function tkSearch(){
+  const box=$('tkList'); box.innerHTML='';
+  const raw=($('tkIn').value||'').trim(); if(!raw) return;
+  if(!roster.some(x=>x.th)){ box.textContent='この名簿には、チケット番号の情報がありません。'; return; }
+  const t=normTk(raw); let list=[];
+  if(t.length===9){ const h=await sha256('TK:'+t); list=roster.filter(x=>x.th===h); }
+  else { const d=raw.normalize('NFKC').replace(/\D/g,''); if(d.length>=3&&d.length<=4) list=roster.filter(x=>x.t4&&x.t4.endsWith(d)); else { box.textContent='番号全体（9文字）か、下3〜4桁を入力してください。'; return; } }
+  if(!list.length){ box.textContent='該当するチケットが見つかりません。teketの画面の番号と、入力をご確認ください。'; feedback('bad'); return; }
+  list.slice(0,8).forEach(x=>{
+    const b=document.createElement('button'); b.type='button'; b.className='ghost'; b.style.cssText='display:block;width:100%;text-align:left;margin-bottom:6px';
+    const st=used[x.hash]? '（入場済み '+used[x.hash]+'）':'';
+    b.textContent=x.label+'　番号の下4桁 '+x.t4+st;
+    b.addEventListener('click',()=>{ admit(x,x.hash,'入場OK(番号)'); box.innerHTML=''; $('tkIn').value=''; });
+    box.appendChild(b);
+  });
+  if(list.length>8){ const n=document.createElement('div'); n.className='note'; n.textContent='ほかに'+(list.length-8)+'件あります。番号を長く入力してください。'; box.appendChild(n); }
+}
+$('tkGo').addEventListener('click', tkSearch);
+$('tkIn').addEventListener('keydown', e=>{ if(e.key==='Enter') tkSearch(); });
 
 /* ---- live camera scan ---- */
 let stream=null, scanning=false, detector=null, lastCode='', lastAt=0;
@@ -327,7 +371,10 @@ $('load').addEventListener('click', async ()=>{
     const n0 = code ? parseInt(code.slice(8,12),10) : 0;
     const label = cells.find(c=>c.includes('階')) || (code ? '連番 '+n0 : '');
     if(!code){ skipped++; continue; }
-    out.push({n:n0, label, hash: await sha256(code)});
+    const tk = cells.map(c=>c.toUpperCase()).find(c=>/^\d\d[A-Z]{3}\d{4}$/.test(c));
+    const rec = {n:n0, label, hash: await sha256(code)};
+    if(tk){ rec.th = await sha256('TK:'+tk); rec.t4 = tk.slice(5); }
+    out.push(rec);
   }
   if(!out.length){ $('setMsg').textContent='読み込める行がありません。コードと席の列を含む行を貼り付けてください。'; return; }
   roster = out; used = {}; meta = {}; lastIn=null; lastCode=''; store.set('smb_roster', roster); save(); render();
